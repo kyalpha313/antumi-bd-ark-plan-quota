@@ -1,0 +1,36 @@
+name: 功能与体验改进
+description: 提议改进 Ark 额度插件的读数、设置或展示
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与现状
+      description: 在哪个版本、哪个界面，遇到了什么困难？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望效果
+      description: 描述用户能看到或操作的结果。涉及默认值时请注明。
+    validations:
+      required: true
+  - type: textarea
+    id: ownership
+    attributes:
+      label: 插件与 Antumi 的分工
+      description: 哪些已有全局设置可用，哪些需要插件改动？涉及宿主接口限制时请说明。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      description: 用可以观察或测试的例子说明怎样算完成。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 参考与附件
+      description: 可附实现位置、文档或脱敏截图。涉及金额请用示例数据。
