@@ -1,0 +1,17 @@
+{
+  "name": "antumi-bd-ark-plan-quota",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@antumi/plugin-sdk": "0.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "fflate": "0.8.2"
+  }
+}

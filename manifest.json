@@ -1,0 +1,35 @@
+{
+  "id": "kyalpha313.bd-ark-plan-quota",
+  "version": "0.1.1",
+  "name": "Ark Agent Plan 额度",
+  "description": "通过本机 byted-arkcli，在底栏查看套餐用量、重置时间、剩余额度和加量包余额。",
+  "engines": {
+    "antumi": ">=0.23.4-beta.2.main.00479c16 <1.0.0"
+  },
+  "contributes": {
+    "quotas": [
+      {
+        "id": "plan",
+        "title": "Ark 套餐"
+      }
+    ]
+  },
+  "entry": {
+    "runtime": "node",
+    "main": "main.mjs"
+  },
+  "env": [
+    "HOME"
+  ],
+  "access": {
+    "antumi": [],
+    "network": [],
+    "files": [],
+    "processes": [
+      "byted-arkcli"
+    ]
+  },
+  "icon": {
+    "file": "icon.png"
+  }
+}
