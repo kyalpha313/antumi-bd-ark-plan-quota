@@ -4,7 +4,17 @@
 
 ## 安装与升级
 
-从本仓库的 [Releases](https://github.com/kyalpha313/antumi-bd-ark-plan-quota/releases) 下载插件 ZIP。在 Antumi 的「设置 → 插件 → 从其他位置安装」选择本地 ZIP 并确认。已经从本地 ZIP 安装 0.1.1 的用户用相同方式安装新版即可，插件 ID 和主套餐 ID 保持兼容。访问私有 Release 需要该仓库的读取权限。
+本仓库是私有仓库。Antumi 的「GitHub Release」入口目前只读取无需登录的 Release，即使已在浏览器或 GitHub CLI 登录，在该入口填写本仓库地址也可能看到「没有可安装的 Release」或 404。
+
+1. 使用有仓库读取权限的 GitHub 账号打开 [最新 Release](https://github.com/kyalpha313/antumi-bd-ark-plan-quota/releases/latest)，在 Assets 中下载 `antumi-bd-ark-plan-quota-<版本>.zip`。
+2. 在 Antumi 打开「设置 → 插件 → 从其他位置安装」，将安装来源切换为「本地目录或 ZIP」，选中下载的 ZIP 并确认。已从本地 ZIP 安装的用户可直接用新版 ZIP 升级，已有插件设置保留。
+
+也可以在已登录且有仓库权限的 GitHub CLI 中下载：
+
+```bash
+gh release download --repo kyalpha313/antumi-bd-ark-plan-quota \
+  --pattern 'antumi-bd-ark-plan-quota-*.zip' --dir "$HOME/Downloads"
+```
 
 宿主需支持 `contributes.quotas`，最低版本为 `0.23.4-beta.2.main.00479c16`，也适用于后续兼容 beta 和 1.0 之前的正式版。官方 `0.23.4-beta.2` 安装包尚无额度接口。
 
