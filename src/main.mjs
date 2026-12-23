@@ -1,16 +1,17 @@
 import { PluginError, runPlugin } from '@antumi/plugin-sdk'
 import manifest from '../manifest.json' with { type: 'json' }
-import { readPlan } from './cli.mjs'
+import { readUsage } from './cli.mjs'
+import { planReading, boosterReading } from './reading.mjs'
 
-runPlugin({
-  manifest,
-  quotas: {
-    async plan({ signal }) {
-      try {
-        return await readPlan(signal)
-      } catch (error) {
-        throw new PluginError(error.message)
-      }
+function reader(mode) {
+  return async ({ settings, signal }) => {
+    try {
+      const data = await readUsage(mode, signal)
+      return mode === 'plan' ? planReading(data, settings.planDisplay) : boosterReading(data)
+    } catch (error) {
+      throw new PluginError(error.message)
     }
   }
-})
+}
+
+runPlugin({ manifest, quotas: { plan: reader('plan'), booster: reader('booster') } })

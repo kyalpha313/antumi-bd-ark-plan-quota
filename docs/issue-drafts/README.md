@@ -29,7 +29,7 @@
 
 ## 模板与草稿
 
-本地插件仓库原先没有 Issue 模板，也未配置 Git 远端。此处为插件仓库新增中文功能与体验改进模板，沿用 Antumi 功能建议关注使用场景和期望结果的结构，补充插件／宿主分工及验收条件。草稿均未发布。
+本地插件仓库原先没有 Issue 模板，也未配置 Git 远端。此处为插件仓库新增中文功能与体验改进模板，沿用 Antumi 功能建议关注使用场景和期望结果的结构，补充插件／宿主分工及验收条件。以下为 0.1.1 的原始调研草稿，三项需求已合并为 [Issue #1](https://github.com/kyalpha313/antumi-bd-ark-plan-quota/issues/1)。
 
 - [仓库 Issue 表单](../../.github/ISSUE_TEMPLATE/feature_request.yml)
 - [为 Ark 主套餐增加百分比与余额的显示设置](quota-format.md)

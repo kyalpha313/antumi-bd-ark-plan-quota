@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { planReading } from './reading.mjs'
 
 const exec = promisify(execFile)
 
@@ -20,7 +19,7 @@ async function run(args, signal) {
   return JSON.parse(output.stdout)
 }
 
-export async function readPlan(signal) {
+export async function readUsage(mode, signal) {
   let seat
   try {
     const info = await run(['plans', 'get-seat-info', '--format', 'json'], signal)
@@ -31,10 +30,10 @@ export async function readPlan(signal) {
   }
   let data
   try {
-    data = await run(['usage', 'plan', '--seat-id', seat, '--format', 'json'], signal)
+    data = await run(['usage', 'plan', '--seat-id', seat, '--mode', mode, '--format', 'json'], signal)
   } catch {
     throw new Error('Ark 套餐查询失败，请检查本机 CLI 登录及网络')
   }
   if (data?.seat_id !== seat) throw new Error('套餐响应与本次查询的席位不一致')
-  return planReading(data)
+  return data
 }

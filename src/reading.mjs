@@ -9,7 +9,18 @@ function amount(value) {
   return n
 }
 
-export function planReading(data) {
+function usdWallet(value) {
+  const balance = usd.format(amount(value)) + ' USD'
+  if (balance.length > 60) throw new Error(invalid)
+  return { balance }
+}
+
+export function boosterReading(data) {
+  if (data?.currency !== 'USD' || data.booster?.currency !== 'USD') throw new Error('CLI 未返回有效的 USD 加量包读数')
+  return { wallet: usdWallet(data.booster.remaining_amount) }
+}
+
+export function planReading(data, display = 'both') {
   if (data?.currency !== 'USD' || !Array.isArray(data.windows)) throw new Error(invalid)
   // For this plan, monthly and subscribe_window can describe the very same dollars.
   const window = data.windows.find(w => w?.level === 'monthly') ?? data.windows.find(w => w?.level === 'subscribe_window')
@@ -17,7 +28,7 @@ export function planReading(data) {
 
   const limit = amount(window.quota_amount)
   const used = amount(window.used_amount)
-  const remaining = amount(window.remaining_amount)
+  const wallet = usdWallet(window.remaining_amount)
   if (used < 0 || limit < 0) throw new Error(invalid)
   const windows = []
   if (limit > 0) {
@@ -28,11 +39,8 @@ export function planReading(data) {
     windows.push({ windowMinutes: minutes, usedPercent: Math.min(100, used / limit * 100), resetsAt })
   }
 
-  let balance = usd.format(remaining) + ' USD'
-  if (data.booster != null) {
-    if (data.booster.currency !== 'USD') throw new Error(invalid)
-    balance += ' · 加量包 ' + usd.format(amount(data.booster.remaining_amount)) + ' USD'
-  }
-  if (balance.length > 60) throw new Error(invalid)
-  return { plan: window.level === 'monthly' ? '月度套餐' : '订阅套餐', windows, wallet: { balance } }
+  const plan = window.level === 'monthly' ? '月度套餐' : '订阅套餐'
+  if (display === 'wallet' || !windows.length) return { plan, wallet }
+  if (display === 'windows') return { plan, windows }
+  return { plan, windows, wallet }
 }
