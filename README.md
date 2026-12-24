@@ -1,15 +1,17 @@
 # Ark Agent Plan 额度
 
-私用 Antumi 桌面插件。通过本机已登录的 `byted-arkcli` 查询本人的 Ark 主套餐和加量包，在底栏及「设置 → 额度」共用一个 Ark 套餐条目显示。主套餐保留原生百分比窗口与重置时间，加量包以同一段紧凑标签文本展示在同一图标下。
+Antumi 桌面插件。通过本机已登录的 `byted-arkcli` 查询本人的 Ark 主套餐和加量包，在底栏及「设置 → 额度」共用一个 Ark 套餐条目显示。主套餐保留原生百分比窗口与重置时间，加量包以同一段紧凑标签文本展示在同一图标下。
 
 ## 安装与升级
 
-本仓库是私有仓库。Antumi 的「GitHub Release」入口目前只读取无需登录的 Release，即使已在浏览器或 GitHub CLI 登录，在该入口填写本仓库地址也可能看到「没有可安装的 Release」或 404。
+在 Antumi 打开「设置 → 插件 → 从其他位置安装」，任选一种方式：
 
-1. 使用有仓库读取权限的 GitHub 账号打开 [最新 Release](https://github.com/kyalpha313/antumi-bd-ark-plan-quota/releases/latest)，在 Assets 中下载 `antumi-bd-ark-plan-quota-<版本>.zip`。
-2. 在 Antumi 打开「设置 → 插件 → 从其他位置安装」，将安装来源切换为「本地目录或 ZIP」，选中下载的 ZIP 并确认。已从本地 ZIP 安装的用户可在 ZIP 内的插件版本**高于**已安装版本时直接升级，已有插件设置保留。同版本 ZIP 不能覆盖已安装的同一版本：已安装 0.2.1 时再次选择 0.2.1 的生产 ZIP 会被宿主以「这个版本已经安装」拒绝，因此修复发布需要先提升版本号再重新构建 ZIP。
+- **GitHub Release**：输入公开仓库地址 `https://github.com/kyalpha313/antumi-bd-ark-plan-quota`，安装最新 Release。
+- **本地目录或 ZIP**：从 [最新 Release](https://github.com/kyalpha313/antumi-bd-ark-plan-quota/releases/latest) 下载 `antumi-bd-ark-plan-quota-<版本>.zip`，在 Antumi 选中 ZIP 安装。私有仓库的 Release 需要先用有读取权限的 GitHub 账号下载 ZIP，再使用本地安装入口。
 
-也可以在已登录且有仓库权限的 GitHub CLI 中下载：
+从本地 ZIP 升级时，选择比已安装版本更新的 ZIP。升级会保留有效的插件设置。Antumi 会拒绝覆盖已安装的同版本。
+
+也可以用 GitHub CLI 下载：
 
 ```bash
 gh release download --repo kyalpha313/antumi-bd-ark-plan-quota \
