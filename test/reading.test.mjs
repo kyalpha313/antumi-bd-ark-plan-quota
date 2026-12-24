@@ -23,11 +23,18 @@ const withRemaining = (planRemaining, boosterRemaining = '7.5') => ({
 const money = (exact, compact) => ({ exact, compact })
 
 test('settings default for new and upgraded installs and keep valid saved choices', () => {
-  assert.deepEqual(normalizeSettings(), { planDisplay: 'both', boosterDisplay: 'auto' })
+  assert.deepEqual(normalizeSettings(), { planDisplay: 'windows', boosterDisplay: 'auto' })
   assert.deepEqual(normalizeSettings({ planDisplay: 'wallet' }), { planDisplay: 'wallet', boosterDisplay: 'auto' })
   assert.deepEqual(normalizeSettings({ planDisplay: 'windows', boosterDisplay: 'hidden' }), { planDisplay: 'windows', boosterDisplay: 'hidden' })
-  assert.deepEqual(normalizeSettings({ planDisplay: 'unknown', boosterDisplay: 'unknown' }), { planDisplay: 'both', boosterDisplay: 'auto' })
-  assert.deepEqual(normalizeSettings(null), { planDisplay: 'both', boosterDisplay: 'auto' })
+  assert.deepEqual(normalizeSettings({ planDisplay: 'unknown', boosterDisplay: 'unknown' }), { planDisplay: 'windows', boosterDisplay: 'auto' })
+  assert.deepEqual(normalizeSettings({ planDisplay: '', boosterDisplay: '' }), { planDisplay: 'windows', boosterDisplay: 'auto' })
+  assert.deepEqual(normalizeSettings(null), { planDisplay: 'windows', boosterDisplay: 'auto' })
+  for (const planDisplay of ['both', 'windows', 'wallet']) {
+    assert.deepEqual(normalizeSettings({ planDisplay }), { planDisplay, boosterDisplay: 'auto' })
+    for (const boosterDisplay of ['auto', 'always', 'hidden']) {
+      assert.deepEqual(normalizeSettings({ planDisplay, boosterDisplay }), { planDisplay, boosterDisplay })
+    }
+  }
 })
 
 test('booster details use package_count and the booster own total/used/remaining fields', () => {
@@ -92,7 +99,13 @@ test('booster data distinguishes no package, missing fields and invalid response
 })
 
 test('plan reading keeps monthly priority, subscription fallback, zero fallback and invalid rejection', () => {
-  assert.deepEqual(composeReading(both(), { boosterDisplay: 'hidden' }), {
+  assert.deepEqual(composeReading({ plan: { ok: true, data: planData }, booster: { skipped: true } }), {
+    plan: '月度套餐', windows: [expectedWindow]
+  })
+  assert.deepEqual(composeReading(both()), {
+    plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '加量包 已用25%' }
+  })
+  assert.deepEqual(composeReading(both(), { planDisplay: 'both', boosterDisplay: 'hidden' }), {
     plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '主套餐 89.99 USD' }
   })
   const subscriptionOnly = { currency: 'USD', windows: [{ ...subscription, duration_seconds: 604800, reset_time: null }] }
@@ -106,7 +119,7 @@ test('plan reading keeps monthly priority, subscription fallback, zero fallback 
     })
   }
   const overuse = { currency: 'USD', windows: [{ ...monthly, used_amount: '121', remaining_amount: '-1' }] }
-  const reading = composeReading({ plan: { ok: true, data: overuse }, booster: { skipped: true } })
+  const reading = composeReading({ plan: { ok: true, data: overuse }, booster: { skipped: true } }, { planDisplay: 'both' })
   assert.equal(reading.windows[0].usedPercent, 100)
   assert.equal(reading.wallet.balance, '主套餐 -1.00 USD')
 })
@@ -171,10 +184,10 @@ test('long valid balances keep windows and the other reading within the host 60 
   const standaloneExact = '100000000000000000000000000000000000000000000000000.00 USD'
   assert.equal(standaloneExact.length, 58)
   const standalone = { currency: 'USD', windows: [{ ...monthly, remaining_amount: standaloneRemaining }] }
-  assert.deepEqual(composeReading({ plan: { ok: true, data: standalone }, booster: { skipped: true } }, { boosterDisplay: 'hidden' }), {
+  assert.deepEqual(composeReading({ plan: { ok: true, data: standalone }, booster: { skipped: true } }, { planDisplay: 'both', boosterDisplay: 'hidden' }), {
     plan: '月度套餐', windows: [expectedWindow], wallet: { balance: standaloneExact }
   })
-  assert.deepEqual(composeReading({ plan: { ok: true, data: standalone }, booster: { ok: true, data: noPackage } }, { boosterDisplay: 'auto' }), {
+  assert.deepEqual(composeReading({ plan: { ok: true, data: standalone }, booster: { ok: true, data: noPackage } }, { planDisplay: 'both', boosterDisplay: 'auto' }), {
     plan: '月度套餐', windows: [expectedWindow], wallet: { balance: standaloneExact }
   })
 

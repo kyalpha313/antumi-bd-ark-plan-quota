@@ -31,17 +31,22 @@ test('the single quota handler exposes only the plan entry and passes booster ne
   assert.equal(calls[0].signal, signal)
 })
 
-test('old settings without boosterDisplay behave as auto and hidden skips the booster query', async () => {
+test('missing or empty old settings use windows and auto while valid saved choices stay', async () => {
   const seen = []
   const quotas = createQuotas(async ({ booster }) => { seen.push(booster); return sources() })
-  assert.deepEqual(await call(quotas.plan, {}), {
+  const defaults = {
     plan: '月度套餐', windows: [expectedWindow],
-    wallet: { balance: '主套餐 89.99 USD · 加量包 已用25% 7.50 USD' }
-  })
+    wallet: { balance: '加量包 已用25%' }
+  }
+  assert.deepEqual(await call(quotas.plan, {}), defaults)
+  assert.deepEqual(await call(quotas.plan, { planDisplay: '', boosterDisplay: '' }), defaults)
   assert.deepEqual(await call(quotas.plan, { planDisplay: 'wallet' }), {
     plan: '月度套餐', wallet: { balance: '主套餐 89.99 USD · 加量包 7.50 USD' }
   })
-  assert.deepEqual(seen, [true, true])
+  assert.deepEqual(await call(quotas.plan, { planDisplay: 'both', boosterDisplay: 'hidden' }), {
+    plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '主套餐 89.99 USD' }
+  })
+  assert.deepEqual(seen, [true, true, true, false])
 })
 
 test('all three booster display choices work with all three plan display modes', async () => {
@@ -92,7 +97,7 @@ test('confirmed no package omits the booster label in auto and shows only dashes
     }
   }
   const missingBooster = quotasWith(sources(ok(planData), ok({ seat_id: 'synthetic-seat', currency: 'USD', booster: null })))
-  assert.deepEqual(await call(missingBooster.plan, { boosterDisplay: 'auto' }), { plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '主套餐 89.99 USD' } })
+  assert.deepEqual(await call(missingBooster.plan, { planDisplay: 'both', boosterDisplay: 'auto' }), { plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '主套餐 89.99 USD' } })
 })
 
 test('a real zero booster is shown as zero while missing balances stay dashes', async () => {

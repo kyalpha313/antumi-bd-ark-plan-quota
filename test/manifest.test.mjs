@@ -31,31 +31,62 @@ function valuesFrom(fields, saved) {
   return values
 }
 
-test('manifest declares the single plan quota and booster display setting with stable defaults', () => {
+test('manifest declares the single plan quota and two required selects with no empty option', () => {
   assert.equal(manifest.version, pkg.version)
   assert.equal(manifest.version, '0.2.1')
   assert.deepEqual(manifest.contributes.quotas.map((quota) => quota.id), ['plan'])
   const plan = manifest.contributes.settings.find((field) => field.key === 'planDisplay')
+  assert.equal(plan.type, 'select')
+  assert.equal(plan.required, true)
+  assert.equal(plan.default, 'windows')
   assert.deepEqual(plan.options.map((option) => [option.value, option.label]), [
     ['both', '百分比和余额'], ['windows', '仅百分比'], ['wallet', '仅余额']
   ])
+  assert.equal(plan.options.length, 3)
+  assert.ok(plan.options.every((option) => option.value !== ''))
   const booster = manifest.contributes.settings.find((field) => field.key === 'boosterDisplay')
   assert.equal(booster.type, 'select')
   assert.equal(booster.label, '显示加量包')
-  assert.equal(booster.required, false)
+  assert.equal(booster.required, true)
   assert.equal(booster.default, 'auto')
   assert.deepEqual(booster.options.map((option) => [option.value, option.label]), [
     ['auto', '存在时显示'], ['always', '永久显示'], ['hidden', '不显示']
   ])
+  assert.equal(booster.options.length, 3)
+  assert.ok(booster.options.every((option) => option.value !== ''))
 })
 
-test('upgraded settings keep planDisplay and default the new option; saved choices survive restart', () => {
+test('upgraded settings keep saved legal choices and default missing keys to windows and auto', () => {
   const fields = manifest.contributes.settings
-  assert.deepEqual(valuesFrom(fields, {}), { planDisplay: 'both', boosterDisplay: 'auto' })
+  assert.deepEqual(valuesFrom(fields, {}), { planDisplay: 'windows', boosterDisplay: 'auto' })
   assert.deepEqual(valuesFrom(fields, { planDisplay: 'wallet' }), { planDisplay: 'wallet', boosterDisplay: 'auto' })
-  const saved = { planDisplay: 'windows', boosterDisplay: 'always' }
+  const saved = { planDisplay: 'both', boosterDisplay: 'always' }
   assert.deepEqual(valuesFrom(fields, saved), saved)
   assert.deepEqual(valuesFrom(fields, { ...saved }), saved)
+  for (const planDisplay of ['both', 'windows', 'wallet']) {
+    for (const boosterDisplay of ['auto', 'always', 'hidden']) {
+      const choice = { planDisplay, boosterDisplay }
+      assert.deepEqual(valuesFrom(fields, choice), choice)
+    }
+  }
+  // The host forwards a stored empty string as-is instead of substituting field.default.
+  assert.deepEqual(valuesFrom(fields, { planDisplay: '', boosterDisplay: '' }), { planDisplay: '', boosterDisplay: '' })
+})
+
+test('stored empty strings and omitted settings render through handler defaults; explicit both is kept', async () => {
+  const captured = []
+  const quotas = createQuotas(async ({ booster }) => { captured.push(booster); return sources })
+  const empty = testPlugin({ manifest, settings: { planDisplay: '', boosterDisplay: '' }, quotas })
+  assert.deepEqual(await empty.quota('plan'), {
+    plan: '月度套餐', windows: [{ windowMinutes: 43200, usedPercent: 25, resetsAt: 1893456000000 }],
+    wallet: { balance: '加量包 已用25%' }
+  })
+  const missing = testPlugin({ manifest, quotas })
+  assert.deepEqual(await missing.quota('plan'), await empty.quota('plan'))
+  assert.deepEqual(captured, [true, true, true])
+
+  const both = testPlugin({ manifest, settings: { planDisplay: 'both', boosterDisplay: 'auto' }, quotas })
+  assert.equal((await both.quota('plan')).wallet.balance, '主套餐 60.00 USD · 加量包 已用25% 7.50 USD')
 })
 
 test('the manifest and handler keys agree at runtime', () => {
@@ -118,7 +149,11 @@ test('new installs, upgrades and saved choices reach the handler with expected d
   const quotas = createQuotas(async ({ booster }) => { observed.push(booster); return sources })
 
   const fresh = testPlugin({ manifest, quotas })
-  assert.equal((await fresh.quota('plan')).wallet.balance, '主套餐 60.00 USD · 加量包 已用25% 7.50 USD')
+  assert.deepEqual(await fresh.quota('plan'), {
+    plan: '月度套餐',
+    windows: [{ windowMinutes: 43200, usedPercent: 25, resetsAt: 1893456000000 }],
+    wallet: { balance: '加量包 已用25%' }
+  })
   assert.deepEqual(observed, [true])
 
   const upgraded = testPlugin({ manifest, settings: { planDisplay: 'wallet' }, quotas })

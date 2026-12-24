@@ -65,6 +65,19 @@ before(async () => {
   assert.deepEqual(Object.keys(zip).sort(), ['main.mjs', 'manifest.json'])
   const manifest = JSON.parse(Buffer.from(zip['manifest.json']).toString('utf8'))
   assert.deepEqual(manifest.contributes.quotas.map(quota => quota.id), ['plan'])
+  const plan = manifest.contributes.settings.find(field => field.key === 'planDisplay')
+  const booster = manifest.contributes.settings.find(field => field.key === 'boosterDisplay')
+  assert.equal(plan.required, true)
+  assert.equal(plan.default, 'windows')
+  assert.equal(booster.required, true)
+  assert.equal(booster.default, 'auto')
+  for (const field of [plan, booster]) {
+    assert.equal(field.type, 'select')
+    assert.equal(field.options.length, 3)
+    assert.ok(field.options.every(option => option.value !== ''))
+  }
+  assert.deepEqual(plan.options.map(option => option.value), ['both', 'windows', 'wallet'])
+  assert.deepEqual(booster.options.map(option => option.value), ['auto', 'always', 'hidden'])
   bundleDir = await mkdtemp(join(tmpdir(), 'ark-packaged-'))
   await writeFile(join(bundleDir, 'main.mjs'), zip['main.mjs'])
   await writeFile(join(bundleDir, 'manifest.json'), zip['manifest.json'])
@@ -184,6 +197,19 @@ async function invokeCancelled({ settings, fixture, expectedCalls = 1 }) {
     await rm(env.home, { recursive: true, force: true })
   }
 }
+
+test('packaged entry falls back to windows and auto for omitted or stored empty settings', async () => {
+  for (const settings of [{}, { planDisplay: '', boosterDisplay: '' }]) {
+    const { reply, calls } = await invoke({ settings })
+    assert.equal(reply.type, 'result', JSON.stringify(reply))
+    assert.deepEqual(reply.result, {
+      plan: '月度套餐',
+      windows: [expectedWindow],
+      wallet: { balance: '加量包 已用25%' }
+    })
+    assert.equal(calls.filter(args => args[0] === 'usage').length, 2)
+  }
+})
 
 test('packaged entry renders main plan and booster through the single plan quota', async () => {
   const { reply, calls } = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'auto' } })

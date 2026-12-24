@@ -10,12 +10,13 @@ export const BOOSTER_DISPLAYS = ['auto', 'always', 'hidden']
 const PLAN_MISSING = `主套餐 ${MISSING}`
 const BOOSTER_MISSING = `加量包 ${MISSING}`
 
-// Antumi passes only saved values that fit the manifest; older saved settings have no
-// boosterDisplay, and direct callers may omit both keys. Match the manifest defaults.
+// Both manifest selects are required and offer no empty option. Older or direct callers
+// may omit a key, and the host can still pass a historical empty or unknown saved string;
+// only a valid option value is kept, otherwise fall back to the manifest defaults.
 export function normalizeSettings(settings = {}) {
   const source = settings && typeof settings === 'object' ? settings : {}
   return {
-    planDisplay: PLAN_DISPLAYS.includes(source.planDisplay) ? source.planDisplay : 'both',
+    planDisplay: PLAN_DISPLAYS.includes(source.planDisplay) ? source.planDisplay : 'windows',
     boosterDisplay: BOOSTER_DISPLAYS.includes(source.boosterDisplay) ? source.boosterDisplay : 'auto'
   }
 }

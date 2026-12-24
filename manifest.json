@@ -19,8 +19,8 @@
         "type": "select",
         "label": "主套餐显示内容",
         "hint": "仅余额时不显示重置时间。限额为零时仅显示余额。",
-        "required": false,
-        "default": "both",
+        "required": true,
+        "default": "windows",
         "options": [
           {
             "value": "both",
@@ -41,7 +41,7 @@
         "type": "select",
         "label": "显示加量包",
         "hint": "加量包与主套餐共用同一个 Ark 图标，沿用主套餐的显示模式。无可用读数时显示「—」。",
-        "required": false,
+        "required": true,
         "default": "auto",
         "options": [
           {
