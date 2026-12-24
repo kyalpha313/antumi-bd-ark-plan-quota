@@ -1,6 +1,6 @@
 {
   "id": "kyalpha313.bd-ark-plan-quota",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "name": "Ark Agent Plan 额度",
   "description": "通过本机 byted-arkcli，在底栏查看套餐用量、重置时间、剩余额度和加量包余额。",
   "engines": {

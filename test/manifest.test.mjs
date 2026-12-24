@@ -8,6 +8,7 @@ import { createQuotas } from '../src/handlers.mjs'
 const root = new URL('../', import.meta.url)
 const manifest = PluginManifest.parse(JSON.parse(await readFile(new URL('manifest.json', root), 'utf8')))
 const pkg = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
+const lockfile = JSON.parse(await readFile(new URL('package-lock.json', root), 'utf8'))
 
 const planData = {
   seat_id: 'synthetic-seat', currency: 'USD',
@@ -33,7 +34,8 @@ function valuesFrom(fields, saved) {
 
 test('manifest declares the single plan quota and two required selects with no empty option', () => {
   assert.equal(manifest.version, pkg.version)
-  assert.equal(manifest.version, '0.2.1')
+  assert.equal(lockfile.version, pkg.version)
+  assert.equal(lockfile.packages[''].version, pkg.version)
   assert.deepEqual(manifest.contributes.quotas.map((quota) => quota.id), ['plan'])
   const plan = manifest.contributes.settings.find((field) => field.key === 'planDisplay')
   assert.equal(plan.type, 'select')
