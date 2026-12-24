@@ -1,25 +1,28 @@
 import { PluginError } from '@antumi/plugin-sdk'
-import { normalizeSettings, planReading, boosterReading, unavailableBoosterReading } from './reading.mjs'
+import { readUsage } from './cli.mjs'
+import { composeReading, normalizeSettings } from './reading.mjs'
 
-export function createQuotas(readUsage) {
+const fallbackError = 'Ark 套餐查询失败，请检查本机 CLI 登录及网络'
+
+function safeMessage(error) {
+  return error instanceof Error && error.message ? error.message : fallbackError
+}
+
+export function createQuotas(read = readUsage) {
   return {
     plan: async ({ settings, signal }) => {
-      const { planDisplay } = normalizeSettings(settings)
-      try {
-        return planReading(await readUsage('plan', signal), planDisplay)
-      } catch (error) {
-        throw new PluginError(error.message)
-      }
-    },
-    booster: async ({ settings, signal }) => {
       const normalized = normalizeSettings(settings)
-      // The host still calls a declared quota handler, so stop querying when the user hid it.
-      if (normalized.boosterDisplay === 'hidden') return unavailableBoosterReading(normalized)
+      let sources
       try {
-        return boosterReading(await readUsage('booster', signal), normalized)
+        // The single declared quota reads both groups; hiding the booster also stops its query.
+        sources = await read({ booster: normalized.boosterDisplay !== 'hidden', signal })
       } catch (error) {
-        if (normalized.boosterDisplay === 'always') return unavailableBoosterReading(normalized)
-        throw new PluginError(error.message)
+        throw new PluginError(safeMessage(error))
+      }
+      try {
+        return composeReading(sources, normalized)
+      } catch (error) {
+        throw new PluginError(safeMessage(error))
       }
     }
   }

@@ -1,6 +1,6 @@
 {
   "id": "kyalpha313.bd-ark-plan-quota",
-  "version": "0.3.0",
+  "version": "0.2.1",
   "name": "Ark Agent Plan 额度",
   "description": "通过本机 byted-arkcli，在底栏查看套餐用量、重置时间、剩余额度和加量包余额。",
   "engines": {
@@ -11,10 +11,6 @@
       {
         "id": "plan",
         "title": "Ark 套餐"
-      },
-      {
-        "id": "booster",
-        "title": "Ark 加量包"
       }
     ],
     "settings": [
@@ -44,7 +40,7 @@
         "key": "boosterDisplay",
         "type": "select",
         "label": "显示加量包",
-        "hint": "加量包沿用主套餐的显示模式。当前 Antumi 宿主不能由插件隐藏已声明的额度；选择「不显示」后请在「设置 → 额度」关闭「Ark 加量包」，插件会停止查询并以「—」占位。",
+        "hint": "加量包与主套餐共用同一个 Ark 图标，沿用主套餐的显示模式。无可用读数时显示「—」。",
         "required": false,
         "default": "auto",
         "options": [
