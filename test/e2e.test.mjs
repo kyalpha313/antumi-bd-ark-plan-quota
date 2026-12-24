@@ -36,12 +36,19 @@ const fixture = JSON.parse(fs.readFileSync(path.join(home, 'fixture.json'), 'utf
 const seat = fixture.seat || 'synthetic-e2e-seat'
 if (args[0] === 'plans') {
   assert.deepEqual(args, ['plans', 'get-seat-info', '--format', 'json'])
-  console.log(JSON.stringify({ seat_id: seat }))
+  if (fixture.failSeat) {
+    console.error('private-e2e-stderr ' + seat)
+    process.exit(2)
+  }
+  if (fixture.hangSeat) setTimeout(() => {}, 60000)
+  else console.log(JSON.stringify({ seat_id: seat }))
 } else {
   const modeIndex = args.indexOf('--mode')
   const mode = modeIndex >= 0 ? args[modeIndex + 1] : null
   assert.deepEqual(args, ['usage', 'plan', '--seat-id', seat, '--mode', mode, '--format', 'json'])
-  if (fixture.failModes && fixture.failModes.includes(mode)) {
+  if (fixture.hangModes && fixture.hangModes.includes(mode)) {
+    setTimeout(() => {}, 60000)
+  } else if (fixture.failModes && fixture.failModes.includes(mode)) {
     console.error('private-e2e-stderr ' + seat)
     process.exit(2)
   }
@@ -67,7 +74,7 @@ after(async () => {
   if (bundleDir) await rm(bundleDir, { recursive: true, force: true })
 })
 
-async function invoke({ settings, fixture = {} }) {
+async function setupHome(fixture) {
   const home = await mkdtemp(join(tmpdir(), 'ark-e2e-home-'))
   const emptyPath = join(home, 'empty-path')
   const bin = join(home, '.local', 'bin')
@@ -75,7 +82,18 @@ async function invoke({ settings, fixture = {} }) {
   await mkdir(bin, { recursive: true })
   await writeFile(join(bin, 'byted-arkcli'), cliSource, { mode: 0o755 })
   await writeFile(join(home, 'fixture.json'), JSON.stringify({ seat, planResponse: planData, boosterResponse: boosterData, ...fixture }))
+  return { home, emptyPath }
+}
 
+async function readCalls(home) {
+  try {
+    return (await readFile(join(home, 'calls.log'), 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+  } catch {
+    return []
+  }
+}
+
+function spawnPlugin({ home, emptyPath }) {
   const child = spawn(process.execPath, [join(bundleDir, 'main.mjs')], {
     cwd: bundleDir,
     env: { ...process.env, HOME: home, PATH: emptyPath },
@@ -109,25 +127,61 @@ async function invoke({ settings, fixture = {} }) {
         child.kill('SIGKILL')
       })
     }
-    await rm(home, { recursive: true, force: true })
   }
-
-  try {
+  const hello = async () => {
     send({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features: ['browser-sessions', 'browser-binary'], hostMethods: [] } })
-    const hello = await next()
-    assert.equal(hello.type, 'result', JSON.stringify(hello))
-    send({
+    const reply = await next()
+    assert.equal(reply.type, 'result', JSON.stringify(reply))
+  }
+  return { child, queue, next, send, stop, hello, stderr: () => stderr }
+}
+
+async function invoke({ settings, fixture = {} }) {
+  const env = await setupHome(fixture)
+  const plugin = spawnPlugin(env)
+  try {
+    await plugin.hello()
+    plugin.send({
       type: 'call', id: 'quota', method: 'quota',
       params: { id: 'plan', context: { settings, secrets: {}, locale: 'zh-CN', language: 'zh-CN', dataDir: bundleDir } }
     })
-    const reply = await next()
-    let calls = []
-    try {
-      calls = (await readFile(join(home, 'calls.log'), 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
-    } catch {}
-    return { reply, calls }
+    const reply = await plugin.next()
+    return { reply, calls: await readCalls(env.home) }
   } finally {
-    await stop()
+    await plugin.stop()
+    await rm(env.home, { recursive: true, force: true })
+  }
+}
+
+// Simulates the host cancelling an in-flight quota read by closing the plugin connection.
+async function invokeCancelled({ settings, fixture, expectedCalls = 1 }) {
+  const env = await setupHome(fixture)
+  const plugin = spawnPlugin(env)
+  try {
+    await plugin.hello()
+    plugin.send({
+      type: 'call', id: 'quota', method: 'quota',
+      params: { id: 'plan', context: { settings, secrets: {}, locale: 'zh-CN', language: 'zh-CN', dataDir: bundleDir } }
+    })
+    for (let i = 0; i < 100; i++) {
+      if ((await readCalls(env.home)).length >= expectedCalls) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal((await readCalls(env.home)).length, expectedCalls)
+    const started = Date.now()
+    const exited = new Promise(resolve => {
+      if (plugin.child.exitCode !== null) resolve(true)
+      else plugin.child.once('exit', () => resolve(true))
+    })
+    plugin.child.stdin.end()
+    const timeout = new Promise(resolve => setTimeout(() => resolve(false), 3000))
+    const done = await Promise.race([exited, timeout])
+    const elapsed = Date.now() - started
+    if (!done) plugin.child.kill('SIGKILL')
+    return { done, elapsed, messages: [...plugin.queue] }
+  } finally {
+    await plugin.stop()
+    await rm(env.home, { recursive: true, force: true })
   }
 }
 
@@ -172,4 +226,117 @@ test('packaged entry skips the booster query when hidden and leaves a single ico
   })
   assert.equal(calls.length, 2)
   assert.deepEqual(calls.filter(args => args[0] === 'usage').map(args => args[args.indexOf('--mode') + 1]), ['plan'])
+})
+
+test('packaged entry always returns a valid placeholder on first seat or whole failure in all three plan modes', async () => {
+  for (const planDisplay of ['both', 'windows', 'wallet']) {
+    const { reply, calls } = await invoke({ settings: { planDisplay, boosterDisplay: 'always' }, fixture: { failSeat: true } })
+    assert.equal(reply.type, 'result', JSON.stringify(reply))
+    assert.deepEqual(reply.result, { wallet: { balance: '主套餐 — · 加量包 —' } })
+    assert.equal(calls.length, 1)
+
+    const allFailed = await invoke({ settings: { planDisplay, boosterDisplay: 'always' }, fixture: { failModes: ['plan', 'booster'] } })
+    assert.equal(allFailed.reply.type, 'result', JSON.stringify(allFailed.reply))
+    assert.deepEqual(allFailed.reply.result, { wallet: { balance: '主套餐 — · 加量包 —' } })
+    assert.equal(allFailed.calls.length, 3)
+  }
+  for (const boosterDisplay of ['auto', 'hidden']) {
+    const { reply } = await invoke({ settings: { planDisplay: 'both', boosterDisplay }, fixture: { failSeat: true } })
+    assert.equal(reply.type, 'error', JSON.stringify(reply))
+    assert.match(reply.error.message, /无法读取本人的 Ark 席位/)
+  }
+})
+
+test('packaged entry always replaces prior success with placeholders across failures and consecutive failures', async () => {
+  const successes = {
+    both: '主套餐 60.00 USD · 加量包 已用25% 7.50 USD',
+    windows: '加量包 已用25%',
+    wallet: '主套餐 60.00 USD · 加量包 7.50 USD'
+  }
+  const failures = [
+    { label: 'both sides fail', fixture: { failModes: ['plan', 'booster'] } },
+    { label: 'seat fails', fixture: { failSeat: true } },
+    { label: 'both sides fail again', fixture: { failModes: ['plan', 'booster'] } }
+  ]
+  for (const planDisplay of ['both', 'windows', 'wallet']) {
+    const first = await invoke({ settings: { planDisplay, boosterDisplay: 'always' } })
+    assert.equal(first.reply.type, 'result', JSON.stringify(first.reply))
+    assert.equal(first.reply.result.wallet.balance, successes[planDisplay])
+    for (const { label, fixture } of failures) {
+      const { reply } = await invoke({ settings: { planDisplay, boosterDisplay: 'always' }, fixture })
+      assert.equal(reply.type, 'result', `${planDisplay}/${label}: ${JSON.stringify(reply)}`)
+      assert.deepEqual(reply.result, { wallet: { balance: '主套餐 — · 加量包 —' } }, `${planDisplay}/${label}`)
+      assert.ok(!JSON.stringify(reply).includes('60.00 USD'), `${planDisplay}/${label}`)
+      assert.ok(!JSON.stringify(reply).includes('7.50 USD'), `${planDisplay}/${label}`)
+    }
+  }
+
+  // auto/hidden keep the host failure path instead of returning a placeholder reading.
+  const autoFail = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'auto' }, fixture: { failModes: ['plan', 'booster'] } })
+  assert.equal(autoFail.reply.type, 'error', JSON.stringify(autoFail.reply))
+  assert.match(autoFail.reply.error.message, /Ark 套餐查询失败/)
+  const hiddenFail = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'hidden' }, fixture: { failModes: ['plan'] } })
+  assert.equal(hiddenFail.reply.type, 'error', JSON.stringify(hiddenFail.reply))
+})
+
+test('packaged entry keeps a usable side on partial failures and names the missing plan', async () => {
+  const planFail = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'always' }, fixture: { failModes: ['plan'] } })
+  assert.equal(planFail.reply.type, 'result', JSON.stringify(planFail.reply))
+  assert.deepEqual(planFail.reply.result, { wallet: { balance: '主套餐 — · 加量包 已用25% 7.50 USD' } })
+
+  const planFailAuto = await invoke({ settings: { planDisplay: 'wallet', boosterDisplay: 'auto' }, fixture: { failModes: ['plan'] } })
+  assert.deepEqual(planFailAuto.reply.result, { wallet: { balance: '主套餐 — · 加量包 7.50 USD' } })
+
+  const boosterFail = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'always' }, fixture: { failModes: ['booster'] } })
+  assert.equal(boosterFail.reply.type, 'result', JSON.stringify(boosterFail.reply))
+  assert.deepEqual(boosterFail.reply.result, {
+    plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '主套餐 60.00 USD · 加量包 —' }
+  })
+})
+
+test('packaged entry compacts long balances without dropping windows or the other reading', async () => {
+  const longPlan = { ...planData, windows: [{ ...planData.windows[0], remaining_amount: '12345678901234567890' }] }
+  const longBooster = { ...boosterData, booster: { ...boosterData.booster, remaining_amount: '12345678901234567890' } }
+  const bothLong = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'always' }, fixture: { planResponse: longPlan, boosterResponse: longBooster } })
+  assert.equal(bothLong.reply.type, 'result', JSON.stringify(bothLong.reply))
+  assert.deepEqual(bothLong.reply.result, {
+    plan: '月度套餐', windows: [expectedWindow],
+    wallet: { balance: '主套餐 ≈1.23e+19 USD · 加量包 已用25% 12345678901234567000.00 USD' }
+  })
+  assert.ok(bothLong.reply.result.wallet.balance.length <= 60)
+
+  const standalone = { ...planData, windows: [{ ...planData.windows[0], remaining_amount: '1' + '0'.repeat(50) }] }
+  const hidden = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'hidden' }, fixture: { planResponse: standalone } })
+  assert.equal(hidden.reply.type, 'result', JSON.stringify(hidden.reply))
+  assert.deepEqual(hidden.reply.result, {
+    plan: '月度套餐', windows: [expectedWindow],
+    wallet: { balance: '100000000000000000000000000000000000000000000000000.00 USD' }
+  })
+
+  const hugePlan = { ...planData, windows: [{ ...planData.windows[0], remaining_amount: '9'.repeat(70) }] }
+  const hugeBooster = { ...boosterData, booster: { ...boosterData.booster, remaining_amount: '9'.repeat(70) } }
+  const windowsOnly = await invoke({ settings: { planDisplay: 'windows', boosterDisplay: 'always' }, fixture: { planResponse: hugePlan, boosterResponse: hugeBooster } })
+  assert.equal(windowsOnly.reply.type, 'result', JSON.stringify(windowsOnly.reply))
+  assert.deepEqual(windowsOnly.reply.result, { plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '加量包 已用25%' } })
+
+  const bothHuge = await invoke({ settings: { planDisplay: 'both', boosterDisplay: 'always' }, fixture: { planResponse: hugePlan, boosterResponse: hugeBooster } })
+  assert.equal(bothHuge.reply.type, 'result', JSON.stringify(bothHuge.reply))
+  assert.deepEqual(bothHuge.reply.result, {
+    plan: '月度套餐', windows: [expectedWindow],
+    wallet: { balance: '主套餐 ≈1.00e+70 USD · 加量包 已用25% ≈1.00e+70 USD' }
+  })
+})
+
+test('packaged entry aborts on host cancellation without returning a placeholder', async () => {
+  for (const { fixture, expectedCalls } of [
+    { fixture: { hangSeat: true }, expectedCalls: 1 },
+    { fixture: { hangModes: ['plan', 'booster'] }, expectedCalls: 3 }
+  ]) {
+    const { done, elapsed, messages } = await invokeCancelled({
+      settings: { planDisplay: 'both', boosterDisplay: 'always' }, fixture, expectedCalls
+    })
+    assert.equal(done, true, 'plugin process should exit after cancellation')
+    assert.ok(elapsed < 3000, `cancellation took ${elapsed}ms`)
+    assert.deepEqual(messages, [])
+  }
 })

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PluginError } from '@antumi/plugin-sdk'
 import { createQuotas } from '../src/handlers.mjs'
+import { CANCELLED_MESSAGE } from '../src/errors.mjs'
 
 const planData = {
   seat_id: 'synthetic-seat', currency: 'USD',
@@ -16,6 +17,8 @@ const ok = data => ({ ok: true, data })
 const sources = (plan = ok(planData), booster = ok(boosterData)) => ({ plan, booster })
 const call = (handler, settings, signal = new AbortController().signal) => handler({ settings, signal })
 const quotasWith = (result) => createQuotas(async () => result)
+const SEAT_ERROR = '无法读取本人的 Ark 席位，请检查本机 byted-arkcli 安装、登录及网络'
+const PLAN_ERROR = 'Ark 套餐查询失败，请检查本机 CLI 登录及网络'
 
 test('the single quota handler exposes only the plan entry and passes booster need plus signal', async () => {
   const calls = []
@@ -165,56 +168,108 @@ test('a booster read failure keeps the valid plan side and shows a dash, never z
   })
 })
 
-test('a plan read failure keeps a usable booster side and rejects when nothing is usable', async () => {
-  const planError = new Error('Ark 套餐查询失败，请检查本机 CLI 登录及网络')
+test('a plan read failure keeps a usable booster side and names the missing plan', async () => {
+  const planError = new Error(PLAN_ERROR)
   const planFailed = quotasWith(sources({ ok: false, error: planError }, ok(boosterData)))
   assert.deepEqual(await call(planFailed.plan, { planDisplay: 'both', boosterDisplay: 'auto' }), {
-    wallet: { balance: '加量包 已用25% 7.50 USD' }
+    wallet: { balance: '主套餐 — · 加量包 已用25% 7.50 USD' }
   })
   assert.deepEqual(await call(planFailed.plan, { planDisplay: 'windows', boosterDisplay: 'always' }), {
-    wallet: { balance: '加量包 已用25%' }
+    wallet: { balance: '主套餐 — · 加量包 已用25%' }
   })
   assert.deepEqual(await call(planFailed.plan, { planDisplay: 'wallet', boosterDisplay: 'auto' }), {
-    wallet: { balance: '加量包 7.50 USD' }
+    wallet: { balance: '主套餐 — · 加量包 7.50 USD' }
   })
   await assert.rejects(call(planFailed.plan, { planDisplay: 'both', boosterDisplay: 'hidden' }), { name: 'PluginError', message: planError.message })
-  const noBooster = quotasWith(sources({ ok: false, error: planError }, ok({ seat_id: 'synthetic-seat', currency: 'USD', booster: null })))
-  await assert.rejects(call(noBooster.plan, { boosterDisplay: 'auto' }), { message: planError.message })
-  await assert.rejects(call(noBooster.plan, { boosterDisplay: 'always' }), { message: planError.message })
-
-  const bothFailed = quotasWith(sources({ ok: false, error: planError }, { ok: false, error: new Error('booster fail') }))
-  await assert.rejects(call(bothFailed.plan, { boosterDisplay: 'always' }), error => {
-    assert.ok(error instanceof PluginError)
-    assert.equal(error.message, planError.message)
-    return true
-  })
 })
 
-test('reader-level failures (seat, cancellation, budget) surface as sanitized PluginError', async () => {
-  for (const message of [
-    '无法读取本人的 Ark 席位，请检查本机 byted-arkcli 安装、登录及网络',
-    'Ark 套餐查询已取消'
-  ]) {
+test('auto and hidden reject whole failures while always returns a valid placeholder reading', async () => {
+  const planError = new Error(PLAN_ERROR)
+  const boosterError = new Error('Ark 加量包查询失败，请检查本机 CLI 登录及网络')
+  const noBooster = { seat_id: 'synthetic-seat', currency: 'USD', booster: null }
+  const cases = [
+    ['no booster', sources({ ok: false, error: planError }, ok(noBooster))],
+    ['both failed', sources({ ok: false, error: planError }, { ok: false, error: boosterError })]
+  ]
+  for (const [label, result] of cases) {
+    const quotas = quotasWith(result)
+    for (const planDisplay of ['both', 'windows', 'wallet']) {
+      await assert.rejects(call(quotas.plan, { planDisplay, boosterDisplay: 'auto' }), { name: 'PluginError', message: planError.message }, `${label}/auto/${planDisplay}`)
+      if (label === 'both failed') {
+        await assert.rejects(call(quotas.plan, { planDisplay, boosterDisplay: 'hidden' }), { name: 'PluginError', message: planError.message }, `${label}/hidden/${planDisplay}`)
+      }
+      assert.deepEqual(await call(quotas.plan, { planDisplay, boosterDisplay: 'always' }), {
+        wallet: { balance: '主套餐 — · 加量包 —' }
+      }, `${label}/always/${planDisplay}`)
+    }
+  }
+})
+
+test('reader-level failures (seat, cancellation, budget) surface as sanitized PluginError or always placeholders', async () => {
+  for (const message of [SEAT_ERROR, CANCELLED_MESSAGE]) {
     const quotas = createQuotas(async () => { throw new Error(message) })
     await assert.rejects(call(quotas.plan, {}), { name: 'PluginError', message })
+    for (const planDisplay of ['both', 'windows', 'wallet']) {
+      if (message === CANCELLED_MESSAGE) {
+        await assert.rejects(call(quotas.plan, { planDisplay, boosterDisplay: 'always' }), { name: 'PluginError', message }, `cancelled/${planDisplay}`)
+      } else {
+        assert.deepEqual(await call(quotas.plan, { planDisplay, boosterDisplay: 'always' }), {
+          wallet: { balance: '主套餐 — · 加量包 —' }
+        }, `seat/${planDisplay}`)
+        await assert.rejects(call(quotas.plan, { planDisplay, boosterDisplay: 'auto' }), { name: 'PluginError', message })
+        await assert.rejects(call(quotas.plan, { planDisplay, boosterDisplay: 'hidden' }), { name: 'PluginError', message })
+      }
+    }
   }
   const unknown = createQuotas(async () => { throw 'private-secret' })
   await assert.rejects(call(unknown.plan, {}), { name: 'PluginError', message: 'Ark 套餐查询失败，请检查本机 CLI 登录及网络' })
+  assert.deepEqual(await call(unknown.plan, { boosterDisplay: 'always' }), { wallet: { balance: '主套餐 — · 加量包 —' } })
+
+  // Pre-aborted and mid-read host cancellations abort without calling the reader or returning placeholders.
+  const preAborted = new AbortController()
+  preAborted.abort()
+  let called = false
+  const never = createQuotas(async () => { called = true; return sources() })
+  await assert.rejects(
+    never.plan({ settings: { boosterDisplay: 'always' }, signal: preAborted.signal }),
+    { name: 'PluginError', message: CANCELLED_MESSAGE }
+  )
+  assert.equal(called, false)
+
+  const controller = new AbortController()
+  const midRead = createQuotas(async () => { controller.abort(); return sources() })
+  await assert.rejects(
+    midRead.plan({ settings: { boosterDisplay: 'always' }, signal: controller.signal }),
+    { name: 'PluginError', message: CANCELLED_MESSAGE }
+  )
 })
 
-test('long valid data either fits the host cap or fails with a safe error', async () => {
+test('long valid data compacts instead of failing and keeps the native window', async () => {
   const longPlan = { seat_id: 'synthetic-seat', currency: 'USD', windows: [{ ...planData.windows[0], remaining_amount: '12345678901234567890' }] }
   const longBooster = { seat_id: 'synthetic-seat', currency: 'USD', booster: { ...boosterData.booster, remaining_amount: '12345678901234567890' } }
   const overflow = quotasWith(sources(ok(longPlan), ok(longBooster)))
-  await assert.rejects(call(overflow.plan, { planDisplay: 'both', boosterDisplay: 'auto' }), error => {
-    assert.ok(error instanceof PluginError)
-    assert.match(error.message, /60 字符上限/)
-    assert.ok(!error.message.includes('1234567890'))
-    return true
-  })
-  // In percentage-only mode no balance is emitted, so it still succeeds legally.
+  for (const boosterDisplay of ['auto', 'always']) {
+    const out = await call(overflow.plan, { planDisplay: 'both', boosterDisplay })
+    assert.equal(out.plan, '月度套餐')
+    assert.deepEqual(out.windows, [expectedWindow])
+    assert.equal(out.wallet.balance, '主套餐 ≈1.23e+19 USD · 加量包 已用25% 12345678901234567000.00 USD')
+    assert.ok(out.wallet.balance.length <= 60)
+  }
+  // In percentage-only mode no balance is emitted, so the window and booster percent stay exact.
   assert.deepEqual(await call(overflow.plan, { planDisplay: 'windows', boosterDisplay: 'auto' }), {
-    plan: '月度套餐', windows: [{ windowMinutes: 43200, usedPercent: 25, resetsAt: 1893456000000 }],
+    plan: '月度套餐', windows: [expectedWindow],
+    wallet: { balance: '加量包 已用25%' }
+  })
+
+  const hugePlan = { seat_id: 'synthetic-seat', currency: 'USD', windows: [{ ...planData.windows[0], remaining_amount: '9'.repeat(70) }] }
+  const hugeBooster = { seat_id: 'synthetic-seat', currency: 'USD', booster: { ...boosterData.booster, remaining_amount: '9'.repeat(70) } }
+  const huge = quotasWith(sources(ok(hugePlan), ok(hugeBooster)))
+  assert.deepEqual(await call(huge.plan, { planDisplay: 'both', boosterDisplay: 'always' }), {
+    plan: '月度套餐', windows: [expectedWindow],
+    wallet: { balance: '主套餐 ≈1.00e+70 USD · 加量包 已用25% ≈1.00e+70 USD' }
+  })
+  assert.deepEqual(await call(huge.plan, { planDisplay: 'windows', boosterDisplay: 'always' }), {
+    plan: '月度套餐', windows: [expectedWindow],
     wallet: { balance: '加量包 已用25%' }
   })
 })

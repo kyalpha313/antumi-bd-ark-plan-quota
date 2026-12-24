@@ -83,6 +83,36 @@ test('every display combination passes the SDK host quota protocol validation', 
   }
 })
 
+test('always failing reads produce a host-valid placeholder while auto rejects', async () => {
+  const seatError = '无法读取本人的 Ark 席位，请检查本机 byted-arkcli 安装、登录及网络'
+  for (const planDisplay of ['both', 'windows', 'wallet']) {
+    const always = testPlugin({
+      manifest, settings: { planDisplay, boosterDisplay: 'always' },
+      quotas: createQuotas(async () => { throw new Error(seatError) })
+    })
+    assert.deepEqual(await always.quota('plan'), { wallet: { balance: '主套餐 — · 加量包 —' } })
+
+    const failedSides = testPlugin({
+      manifest, settings: { planDisplay, boosterDisplay: 'always' },
+      quotas: createQuotas(async () => ({
+        plan: { ok: false, error: new Error(seatError) },
+        booster: { ok: false, error: new Error('booster failed') }
+      }))
+    })
+    assert.deepEqual(await failedSides.quota('plan'), { wallet: { balance: '主套餐 — · 加量包 —' } })
+  }
+  for (const boosterDisplay of ['auto', 'hidden']) {
+    const failing = testPlugin({
+      manifest, settings: { boosterDisplay },
+      quotas: createQuotas(async () => { throw new Error(seatError) })
+    })
+    await assert.rejects(failing.quota('plan'), error => {
+      assert.equal(error.message, seatError)
+      return true
+    })
+  }
+})
+
 test('new installs, upgrades and saved choices reach the handler with expected defaults', async () => {
   const observed = []
   const quotas = createQuotas(async ({ booster }) => { observed.push(booster); return sources })

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { cancelledError } from './errors.mjs'
 
 const exec = promisify(execFile)
 const CLI = 'byted-arkcli'
@@ -12,11 +13,6 @@ const seatError = '无法读取本人的 Ark 席位，请检查本机 byted-arkc
 const planError = 'Ark 套餐查询失败，请检查本机 CLI 登录及网络'
 const boosterError = 'Ark 加量包查询失败，请检查本机 CLI 登录及网络'
 const seatMismatch = 'CLI 响应与本次查询的席位不一致'
-const cancelled = 'Ark 套餐查询已取消'
-
-function cancelledError() {
-  return new Error(cancelled)
-}
 
 async function run(args, signal) {
   const { HOME, PATH } = process.env

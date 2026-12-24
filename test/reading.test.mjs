@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { boosterDetails, composeReading, normalizeSettings, MAX_BALANCE_LENGTH, MISSING } from '../src/reading.mjs'
+import { CANCELLED_MESSAGE } from '../src/errors.mjs'
 
 const monthly = { level: 'monthly', quota_amount: '120', used_amount: '30', remaining_amount: '89.994', duration_seconds: 2592000, reset_time: 1893456000000 }
 const subscription = { ...monthly, level: 'subscribe_window' }
@@ -14,6 +15,12 @@ const both = (data = boosterData) => ({
   plan: { ok: true, data: planData },
   booster: { ok: true, data }
 })
+const noPackage = { seat_id: 'synthetic-seat', currency: 'USD', booster: { currency: 'USD', total_amount: null, used_amount: null, remaining_amount: null, package_count: 0 } }
+const withRemaining = (planRemaining, boosterRemaining = '7.5') => ({
+  plan: { ok: true, data: { currency: 'USD', windows: [{ ...monthly, remaining_amount: planRemaining }] } },
+  booster: { ok: true, data: { ...boosterData, booster: { ...boosterData.booster, remaining_amount: boosterRemaining } } }
+})
+const money = (exact, compact) => ({ exact, compact })
 
 test('settings default for new and upgraded installs and keep valid saved choices', () => {
   assert.deepEqual(normalizeSettings(), { planDisplay: 'both', boosterDisplay: 'auto' })
@@ -25,13 +32,13 @@ test('settings default for new and upgraded installs and keep valid saved choice
 
 test('booster details use package_count and the booster own total/used/remaining fields', () => {
   assert.deepEqual(boosterDetails({ currency: 'USD', booster: boosterData.booster }), {
-    state: 'present', balance: '7.50 USD', usedPercent: 25, packageCount: 1
+    state: 'present', balance: money('7.50 USD', '≈7.50e+0 USD'), usedPercent: 25, packageCount: 1
   })
   assert.deepEqual(boosterDetails({ currency: 'USD', booster: { ...boosterData.booster, remaining_amount: '0', used_amount: '10' } }), {
-    state: 'present', balance: '0.00 USD', usedPercent: 100, packageCount: 1
+    state: 'present', balance: money('0.00 USD', '≈0.00e+0 USD'), usedPercent: 100, packageCount: 1
   })
   assert.deepEqual(boosterDetails({ currency: 'USD', booster: { ...boosterData.booster, total_amount: '0', used_amount: '0', remaining_amount: '0' } }), {
-    state: 'present', balance: '0.00 USD', usedPercent: null, packageCount: 1
+    state: 'present', balance: money('0.00 USD', '≈0.00e+0 USD'), usedPercent: null, packageCount: 1
   })
   assert.deepEqual(boosterDetails({ currency: 'USD', booster: { ...boosterData.booster, package_count: 0, remaining_amount: '0', total_amount: '0', used_amount: '0' } }), {
     state: 'absent', balance: null, usedPercent: null, packageCount: 0
@@ -40,18 +47,23 @@ test('booster details use package_count and the booster own total/used/remaining
     state: 'absent', balance: null, usedPercent: null, packageCount: 0
   })
   assert.deepEqual(boosterDetails({ currency: 'USD', booster: { ...boosterData.booster, currency: undefined } }), {
-    state: 'present', balance: '7.50 USD', usedPercent: 25, packageCount: 1
+    state: 'present', balance: money('7.50 USD', '≈7.50e+0 USD'), usedPercent: 25, packageCount: 1
   })
 })
 
 test('booster amount and percentage fields are validated independently', () => {
   const withFields = (change) => boosterDetails({ currency: 'USD', booster: { ...boosterData.booster, ...change } })
   // Bad balance leaves the independently valid percentage intact.
-  for (const remaining of [null, undefined, '', 'oops', 'Infinity', '9'.repeat(70)]) {
+  for (const remaining of [null, undefined, '', 'oops', 'Infinity']) {
     assert.equal(withFields({ remaining_amount: remaining }).balance, null)
     assert.equal(withFields({ remaining_amount: remaining }).usedPercent, 25)
     assert.equal(withFields({ remaining_amount: remaining }).state, 'present')
   }
+  // A long valid balance keeps a defined compact form instead of becoming missing.
+  const longBalance = withFields({ remaining_amount: '9'.repeat(70) })
+  assert.equal(longBalance.state, 'present')
+  assert.equal(longBalance.balance.compact, '≈1.00e+70 USD')
+  assert.ok(longBalance.balance.exact.length > MAX_BALANCE_LENGTH)
   // Missing or unusable total/used leaves only the percentage missing.
   for (const change of [
     { total_amount: null }, { used_amount: null }, { total_amount: undefined }, { used_amount: 'oops' },
@@ -59,7 +71,7 @@ test('booster amount and percentage fields are validated independently', () => {
   ]) {
     const details = withFields(change)
     assert.equal(details.usedPercent, null)
-    assert.equal(details.balance, '7.50 USD')
+    assert.deepEqual(details.balance, money('7.50 USD', '≈7.50e+0 USD'))
     assert.equal(details.state, 'present')
   }
   assert.equal(withFields({ total_amount: '10', used_amount: '25' }).usedPercent, 100)
@@ -102,30 +114,103 @@ test('plan reading keeps monthly priority, subscription fallback, zero fallback 
 test('invalid plan data is rejected when no usable booster can stand alone', () => {
   for (const bad of [
     { currency: 'CNY', windows: [monthly] }, { currency: 'USD', windows: [] },
-    ...[{ remaining_amount: '' }, { used_amount: null }, { reset_time: 1893456000 }, { duration_seconds: 0 },
+    ...[{ used_amount: null }, { reset_time: 1893456000 }, { duration_seconds: 0 },
       { quota_amount: '-2' }, { used_amount: 'Infinity' }].map(change => ({ currency: 'USD', windows: [{ ...monthly, ...change }] }))
   ]) {
     assert.throws(() => composeReading({ plan: { ok: true, data: bad }, booster: { skipped: true } }))
   }
   const planFails = composeReading({ plan: { ok: false, error: new Error('plan fail') }, booster: { ok: true, data: boosterData } }, { planDisplay: 'both' })
-  assert.deepEqual(planFails, { wallet: { balance: '加量包 已用25% 7.50 USD' } })
+  assert.deepEqual(planFails, { wallet: { balance: '主套餐 — · 加量包 已用25% 7.50 USD' } })
 })
 
-test('composed text keeps every field within the host 60 character cap or fails safely', () => {
+test('a malformed plan balance becomes a placeholder and never discards a valid window', () => {
+  const badBalance = { currency: 'USD', windows: [{ ...monthly, remaining_amount: '' }] }
+  assert.deepEqual(composeReading({ plan: { ok: true, data: badBalance }, booster: { skipped: true } }, { planDisplay: 'both', boosterDisplay: 'hidden' }), {
+    plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '主套餐 —' }
+  })
+  assert.deepEqual(composeReading({ plan: { ok: true, data: badBalance }, booster: { skipped: true } }, { planDisplay: 'windows', boosterDisplay: 'hidden' }), {
+    plan: '月度套餐', windows: [expectedWindow]
+  })
+  assert.throws(() => composeReading({ plan: { ok: true, data: badBalance }, booster: { skipped: true } }, { planDisplay: 'wallet', boosterDisplay: 'hidden' }))
+  // Wallet-only mode does not depend on unshown window fields.
+  const badWindow = { currency: 'USD', windows: [{ ...monthly, used_amount: null }] }
+  assert.deepEqual(composeReading({ plan: { ok: true, data: badWindow }, booster: { skipped: true } }, { planDisplay: 'wallet', boosterDisplay: 'hidden' }), {
+    plan: '月度套餐', wallet: { balance: '主套餐 89.99 USD' }
+  })
+})
+
+test('always returns a valid placeholder reading when nothing is usable, except on cancellation', () => {
+  const planFailed = { ok: false, error: new Error('plan fail') }
+  const boosterFailed = { ok: false, error: new Error('booster fail') }
+  for (const planDisplay of ['both', 'windows', 'wallet']) {
+    assert.deepEqual(composeReading({ plan: planFailed, booster: boosterFailed }, { planDisplay, boosterDisplay: 'always' }), {
+      wallet: { balance: '主套餐 — · 加量包 —' }
+    })
+    assert.deepEqual(composeReading({ plan: planFailed, booster: { ok: true, data: noPackage } }, { planDisplay, boosterDisplay: 'always' }), {
+      wallet: { balance: '主套餐 — · 加量包 —' }
+    })
+    assert.throws(() => composeReading({ plan: planFailed, booster: boosterFailed }, { planDisplay, boosterDisplay: 'auto' }))
+    assert.throws(() => composeReading({ plan: planFailed, booster: boosterFailed }, { planDisplay, boosterDisplay: 'hidden' }))
+  }
+  const cancelled = new Error(CANCELLED_MESSAGE)
+  const cancelledOutcome = { ok: false, error: cancelled }
+  for (const boosterDisplay of ['auto', 'always', 'hidden']) {
+    assert.throws(() => composeReading({ plan: cancelledOutcome, booster: boosterFailed }, { boosterDisplay }), { message: CANCELLED_MESSAGE })
+    assert.throws(() => composeReading({ plan: planFailed, booster: cancelledOutcome }, { boosterDisplay }), { message: CANCELLED_MESSAGE })
+  }
+})
+
+test('long valid balances keep windows and the other reading within the host 60 character cap', () => {
   const normal = composeReading(both(), { planDisplay: 'both', boosterDisplay: 'auto' })
   assert.ok(normal.wallet.balance.length <= MAX_BALANCE_LENGTH)
   assert.equal(normal.wallet.balance.trim(), normal.wallet.balance)
 
-  const longPlan = { currency: 'USD', windows: [{ ...monthly, remaining_amount: '12345678901234567890', quota_amount: '120' }] }
-  const longBooster = { ...boosterData, booster: { ...boosterData.booster, total_amount: '10', used_amount: '2.5', remaining_amount: '12345678901234567890' } }
-  assert.throws(() => composeReading({ plan: { ok: true, data: longPlan }, booster: { ok: true, data: longBooster } }, { planDisplay: 'both' }), /60 字符上限/)
-  // In percentage-only mode the oversized balances are excluded, so the percentage remains readable.
-  assert.deepEqual(composeReading({ plan: { ok: true, data: planData }, booster: { ok: true, data: longBooster } }, { planDisplay: 'windows' }), {
-    plan: '月度套餐', windows: [expectedWindow], wallet: { balance: '加量包 已用25%' }
+  // A standalone plan balance valid under the cap keeps its exact value, omitting the
+  // label when only the label would push it over 60 characters.
+  const standaloneRemaining = '1' + '0'.repeat(50)
+  const standaloneExact = '100000000000000000000000000000000000000000000000000.00 USD'
+  assert.equal(standaloneExact.length, 58)
+  const standalone = { currency: 'USD', windows: [{ ...monthly, remaining_amount: standaloneRemaining }] }
+  assert.deepEqual(composeReading({ plan: { ok: true, data: standalone }, booster: { skipped: true } }, { boosterDisplay: 'hidden' }), {
+    plan: '月度套餐', windows: [expectedWindow], wallet: { balance: standaloneExact }
   })
-  // A plan balance alone over the host cap is still invalid.
-  for (const display of ['both', 'wallet']) {
-    assert.throws(() => composeReading({ plan: { ok: true, data: { currency: 'USD', windows: [{ ...monthly, remaining_amount: '9'.repeat(70) }] } }, booster: { skipped: true } }, { planDisplay: display }))
-  }
+  assert.deepEqual(composeReading({ plan: { ok: true, data: standalone }, booster: { ok: true, data: noPackage } }, { boosterDisplay: 'auto' }), {
+    plan: '月度套餐', windows: [expectedWindow], wallet: { balance: standaloneExact }
+  })
+
+  // Percentage-only mode never loses the native window to an unshown oversized balance.
+  const hugePlan = { currency: 'USD', windows: [{ ...monthly, remaining_amount: '9'.repeat(70) }] }
+  assert.deepEqual(composeReading({ plan: { ok: true, data: hugePlan }, booster: { skipped: true } }, { planDisplay: 'windows', boosterDisplay: 'hidden' }), {
+    plan: '月度套餐', windows: [expectedWindow]
+  })
+
+  // When both sides overflow, compact only the longest balance with a marked approximate
+  // scientific format, keeping the native window and the other reading.
+  const longPlan = withRemaining('12345678901234567890', '12345678901234567890')
+  const bothLong = composeReading(longPlan, { planDisplay: 'both', boosterDisplay: 'auto' })
+  assert.equal(bothLong.wallet.balance, '主套餐 ≈1.23e+19 USD · 加量包 已用25% 12345678901234567000.00 USD')
+  assert.ok(bothLong.wallet.balance.length <= MAX_BALANCE_LENGTH)
+  assert.deepEqual(bothLong.windows, [expectedWindow])
+
+  const hugeBoth = composeReading(withRemaining('9'.repeat(70), '9'.repeat(70)), { planDisplay: 'both', boosterDisplay: 'always' })
+  assert.equal(hugeBoth.wallet.balance, '主套餐 ≈1.00e+70 USD · 加量包 已用25% ≈1.00e+70 USD')
+  assert.ok(hugeBoth.wallet.balance.length <= MAX_BALANCE_LENGTH)
+  assert.deepEqual(hugeBoth.windows, [expectedWindow])
+
+  // A lone oversized balance also compacts instead of failing the whole reading.
+  assert.equal(
+    composeReading({ plan: { ok: true, data: hugePlan }, booster: { skipped: true } }, { planDisplay: 'both', boosterDisplay: 'hidden' }).wallet.balance,
+    '主套餐 ≈1.00e+70 USD'
+  )
+  assert.equal(
+    composeReading({ plan: { ok: true, data: hugePlan }, booster: { skipped: true } }, { planDisplay: 'wallet', boosterDisplay: 'hidden' }).wallet.balance,
+    '主套餐 ≈1.00e+70 USD'
+  )
+  // Hidden/official absent with a long *valid exact* plan balance keeps exact with its
+  // label when it fits; the 20-digit case fits directly.
+  assert.equal(
+    composeReading({ plan: { ok: true, data: { currency: 'USD', windows: [{ ...monthly, remaining_amount: '12345678901234567890' }] } }, booster: { skipped: true } }, { planDisplay: 'both', boosterDisplay: 'hidden' }).wallet.balance,
+    '主套餐 12345678901234567000.00 USD'
+  )
   assert.equal(MISSING, '—')
 })
